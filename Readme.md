@@ -59,10 +59,19 @@ abstract class ASTNode {
 
 Two concrete node types cover all cases:
 
-- `NumberNode` — a leaf node holding an integer literal.
-- `BinaryOpNode` — an internal node holding an operator (`+`, `-`, `*`, `/`) and references to a left and right `ASTNode`.
+- `NumberNode2` — a leaf node holding an integer literal.
+- `OperationNode2` — an internal node holding an operator (`+`, `-`, `*`, `/`) and references to a left and right `ASTNode2`.
 
-The parser reads a space-separated infix expression, builds the AST respecting precedence (multiplication/division bind tighter than addition/subtraction), then calls `evaluate()` which recursively computes the result bottom-up.
+### Building the AST
+
+`STBuilder2` parses a space-separated infix expression into an AST using a recursive **lowest-priority operator** strategy:
+
+- The token array is scanned right-to-left to find the last operator with the lowest precedence — this becomes the root of the current subtree. Scanning right-to-left naturally enforces left associativity, since `5 - 3 - 2` roots at the rightmost `-`, making `(5 - 3)` the left child.
+- Precedence is assigned by `getPriority`: `+`/`-` → 1, `*`/`/` → 2.
+- The tokens to the left of the root operator are recursively parsed as the left subtree, and the tokens to the right as the right subtree.
+- When `start == end`, the token is a number and a `NumberNode2` is returned directly.
+
+This approach naturally respects operator precedence — a `*` or `/` will never become the root when a `+` or `-` exists at the same level, so multiplication always binds tighter.
 
 The `print(String prefix)` method renders the tree as an ASCII diagram for debugging:
 
@@ -75,7 +84,7 @@ Input:  5 + 3 * 2
     |-- 3
     \-- 2
 
-Output: 11
+Result: 11
 ```
 
 ---
@@ -84,23 +93,27 @@ Output: 11
 
 ### Building the Prefix Form
 
-A separate recursive function `toPrefix(ASTNode node)` traverses the original AST and produces a Lisp-style prefix string without modifying the tree:
+`PrefixBuilder` contains a recursive `build(ASTNode node)` method that traverses the original AST and produces a Lisp-style prefix string without modifying the tree:
 
-- A `NumberNode` returns its value as a string.
-- A `BinaryOpNode` returns `"(" + op + " " + toPrefix(left) + " " + toPrefix(right) + ")"`.
+- A `NumberNode` returns its value as a string directly.
+- An `OperationNode` wraps the result in parentheses: `"(" + op + " " + build(left) + " " + build(right) + ")"`.
+
+The recursion happens naturally — left and right subtrees are built first, then assembled around the operator.
 
 ### Evaluating the Prefix Form
 
-A recursive function `evalPrefix(String[] tokens, int[] pos)` consumes the token stream:
+`PrefixEvaluation` contains a recursive `evaluatePrefix(String prefixExpression, int[] index)` method that walks the prefix string character by character using an index passed by reference via `int[]`:
 
-- If the current token is a number, return it directly.
-- If it is an operator, recursively evaluate the left operand then the right operand and apply the operator.
+- If the current token is `(`, it reads the operator, then recursively evaluates the left and right operands, closes `)`, and applies the operation.
+- If the current token is a digit, it reads the full number and returns it.
+- `skipSpaces` is called between tokens to handle whitespace.
+- `doOperation` applies the operator using a switch expression.
 
 ### Functional Constraints Met
 
-- No global mutable variables — all state is passed as function arguments or returned as values.
+- No global mutable variables — `int[] index` is the only shared state and is scoped to a single evaluation call.
 - Evaluation is fully recursive with no loops.
-- `toPrefix` never modifies the original AST — it only reads node data.
+- `PrefixBuilder.build()` never modifies the original AST — it only reads node values and children.
 
 **Example**
 ```
